@@ -1,0 +1,17 @@
+{
+  "name": "packjpg-wasm-demo",
+  "version": "1.0.0",
+  "description": "Interactive browser demo for bit-identical lossless JPEG ⇄ PJG recompression powered by packJPG WebAssembly",
+  "license": "LGPL-3.0-only",
+  "type": "module",
+  "main": "./packjpg-sdk.mjs",
+  "types": "./packjpg-sdk.d.ts",
+  "scripts": {
+    "start": "npm run serve",
+    "serve": "python3 -c \"import http.server, mimetypes; mimetypes.add_type('text/javascript', '.mjs'); mimetypes.add_type('application/wasm', '.wasm'); http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=8000)\"",
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

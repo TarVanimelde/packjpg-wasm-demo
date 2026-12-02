@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>packJPG WebAssembly — Bit-Identical Lossless JPEG Recompression</title>
+	<meta
+		name="description"
+		content="Shrink JPEG files by ~20–25% into bit-identical .pjg archives and restore original .jpg files locally in your browser using packJPG WebAssembly."
+	/>
+	<link
+		rel="icon"
+		href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c2511a'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='700' font-size='13' fill='%23fcfaf7'%3EPJG%3C/text%3E%3C/svg%3E"
+	/>
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link
+		href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+		rel="stylesheet"
+	/>
+	<link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+	<div class="page-shell">
+		<header class="site-header">
+			<div>
+				<h1 class="brand-title">packJPG WebAssembly</h1>
+				<p class="brand-subtitle">
+					Lossless JPEG ⇄ PJG recompression running locally in a dedicated Web Worker. Every restored JPEG is 100% bit-identical to the original file, and nothing is ever uploaded.
+				</p>
+			</div>
+			<div class="header-controls">
+				<span id="engine-status" class="engine-status" role="status" aria-live="polite">Loading Wasm…</span>
+				<button
+					id="theme-toggle-btn"
+					type="button"
+					class="btn btn-sm"
+					title="Switch light / dark theme"
+					aria-label="Switch light or dark theme"
+				>
+					Theme
+				</button>
+			</div>
+		</header>
+
+		<main>
+			<section class="studio-panel" aria-label="File conversion workspace">
+				<div
+					id="drop-zone"
+					class="drop-zone"
+					tabindex="0"
+					role="button"
+					aria-label="Drop JPEG or PJG files here or click to browse"
+				>
+					<svg
+						class="drop-icon"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.75"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M12 16V4" />
+						<path d="m7 9 5-5 5 5" />
+						<path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2" />
+					</svg>
+					<p class="drop-headline">Drop <code>.jpg</code> or <code>.pjg</code> files here</p>
+					<p class="drop-hint">Direction is detected automatically from the 2-byte header magic · Multi-file drop &amp; clipboard paste supported</p>
+					<div class="drop-actions">
+						<button id="browse-btn" type="button" class="btn btn-primary">Choose Files</button>
+					</div>
+					<div class="sample-strip" aria-label="Procedural sample photographs">
+						<span>Or try a sample JPEG:</span>
+						<button id="sample-alpine-btn" type="button" class="sample-chip">Alpine Dusk (Q88)</button>
+						<button id="sample-arch-btn" type="button" class="sample-chip">Architectural Lines (Q92)</button>
+						<button id="sample-macro-btn" type="button" class="sample-chip">Botanical Bokeh (Q82)</button>
+					</div>
+					<input
+						id="file-input"
+						type="file"
+						accept=".jpg,.jpeg,.pjg,image/jpeg,application/octet-stream"
+						multiple
+						hidden
+					/>
+				</div>
+
+				<div class="options-bar">
+					<div class="toggle-group">
+						<label class="toggle-label" for="opt-verify">
+							<input id="opt-verify" type="checkbox" checked />
+							<span>Verify bit-exact round-trip</span>
+						</label>
+						<label class="toggle-label" for="opt-discard-meta">
+							<input id="opt-discard-meta" type="checkbox" />
+							<span>Discard metadata <span class="toggle-code">(-d)</span></span>
+						</label>
+						<label class="toggle-label" for="opt-err-tol">
+							<input id="opt-err-tol" type="checkbox" />
+							<span>Tolerate warnings <span class="toggle-code">(errTol=2)</span></span>
+						</label>
+					</div>
+				</div>
+			</section>
+
+			<div id="alert-banner" class="alert-banner" role="alert" hidden></div>
+
+			<section id="results-section" class="results-section" aria-label="Conversion results" hidden>
+				<div class="results-header">
+					<span id="batch-totals" class="batch-totals"></span>
+					<div class="batch-actions">
+						<button id="download-all-btn" type="button" class="btn btn-sm" disabled>Download All</button>
+						<button id="clear-queue-btn" type="button" class="btn btn-sm">Clear</button>
+					</div>
+				</div>
+				<div id="results-list" class="results-list"></div>
+			</section>
+		</main>
+
+		<dialog id="preview-dialog" class="inspector-dialog" aria-labelledby="dialog-title">
+			<div class="dialog-head">
+				<h2 id="dialog-title" class="dialog-title">Image Inspector</h2>
+				<button id="dialog-close-btn" type="button" class="btn btn-sm">Close</button>
+			</div>
+			<div class="dialog-body">
+				<img id="dialog-img" class="dialog-preview" alt="" />
+				<div id="dialog-hashes" class="dialog-hashes"></div>
+			</div>
+		</dialog>
+
+		<footer class="site-footer">
+			<span>
+				Powered by <a href="https://github.com/TarVanimelde/packJPG" target="_blank" rel="noopener">packJPG</a>
+				(algorithm by Matthias Stirner / HTW Aalen University · LGPL-3.0)
+			</span>
+			<span>128-bit Wasm SIMD · Native Wasm Exceptions · Zero server uploads</span>
+		</footer>
+	</div>
+
+	<script type="module" src="./app.mjs"></script>
+</body>
+</html>
