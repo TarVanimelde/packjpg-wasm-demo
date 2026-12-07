@@ -41,7 +41,7 @@ const restored = pjg.decompress(packed); // 100% byte-for-byte identical to jpeg
 
 ## Rebuilding `packjpg.wasm` from Source
 
-`packjpg.wasm` and `packjpg.js` are built from source in [`TarVanimelde/packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs):
+`packjpg.wasm` and `packjpg.js` are built from the Corresponding Source in [`TarVanimelde/packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs):
 
 ```bash
 bash scripts/build-wasm.sh
@@ -49,4 +49,4 @@ bash scripts/build-wasm.sh
 
 ## License
 
-`MIT` — `packJPG` compression algorithm by Matthias Stirner / HTW Aalen University. See [`LICENSE`](./LICENSE). Source at [`TarVanimelde/packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs).
+`LGPL-3.0-or-later` — `packJPG` compression algorithm by Matthias Stirner / HTW Aalen University. See [`LICENSE`](./LICENSE) and [`COPYING`](./COPYING), and the full Corresponding Source at [`TarVanimelde/packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs).
