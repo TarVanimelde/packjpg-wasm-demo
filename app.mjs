@@ -134,10 +134,15 @@ function bootWorker() {
 		}
 	});
 
-	worker.addEventListener('error', () => {
+	worker.addEventListener('error', (ev) => {
 		statusBadge.textContent = 'Wasm load failed';
 		statusBadge.dataset.ready = 'error';
 		showBanner('Unable to load <code>worker.mjs</code> or <code>packjpg.wasm</code>.');
+		const msg = ev?.message || 'WebAssembly Worker error';
+		for (const [id, job] of pendingJobs.entries()) {
+			pendingJobs.delete(id);
+			job.reject(new Error(msg));
+		}
 	});
 }
 

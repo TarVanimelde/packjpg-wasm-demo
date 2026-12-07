@@ -39,6 +39,7 @@ getEngine()
 		self.postMessage({ type: 'ready', version: pjg.version() });
 	})
 	.catch((err) => {
+		enginePromise = null;
 		self.postMessage({
 			type: 'init-error',
 			error: err instanceof Error ? err.message : String(err),
@@ -114,6 +115,9 @@ self.addEventListener('message', async (ev) => {
 			[outBuffer]
 		);
 	} catch (err) {
+		if (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) {
+			enginePromise = null;
+		}
 		self.postMessage({
 			type: 'result',
 			id,

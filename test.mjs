@@ -81,7 +81,7 @@ async function main() {
 	assert.equal(Buffer.compare(strippedPjg, pjg.compress(strippedJpg)), 0);
 	console.log('[2/4] Bit-exact round-trip & discardMeta (-d) verified');
 
-	// 2. Wasm-EH exception recovery + errTol=1/2 + >16 MiB linear memory growth
+	// 2. Error recovery + errTol=1/2 + >16 MiB linear memory growth
 	assert.throws(() => pjg.convert(new Uint8Array([0x4a, 0x53, 0x19, 0x00, 0xff])), Error);
 	const warnJpg = new Uint8Array(jpg.length + 1);
 	warnJpg.set(jpg.subarray(0, jpg.length - 2), 0);
@@ -94,7 +94,7 @@ async function main() {
 	const bigJpg = makeSyntheticJpeg(4096, 2560, false);
 	const bigRt = pjg.decompress(pjg.compress(bigJpg));
 	assert.equal(Buffer.compare(bigJpg, bigRt), 0);
-	console.log('[3/4] Wasm-EH recovery, errTol=1/2, and >16 MiB heap growth verified');
+	console.log('[3/4] Error recovery, errTol=1/2, and >16 MiB heap growth verified');
 
 	// 3. Static site assets, ES module syntax, and DOM ID bindings
 	for (const rel of ['index.html', 'styles.css', 'app.mjs', 'worker.mjs', 'packjpg.js', 'packjpg.wasm']) {

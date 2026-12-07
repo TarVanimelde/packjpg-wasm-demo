@@ -1,8 +1,8 @@
 # packJPG WebAssembly Demo
 
-Interactive, client-side browser demo for **100% bit-identical lossless JPEG ⇄ PJG recompression**, powered by [`packJPG`](https://github.com/TarVanimelde/packJPG) compiled to WebAssembly (`-msimd128 -fwasm-exceptions`).
+Interactive, client-side browser demo for **100% bit-identical lossless JPEG ⇄ PJG recompression**, powered by [`packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs) (pure-Rust port of [`packJPG`](https://github.com/TarVanimelde/packJPG) v2.5n) compiled to WebAssembly via `wasm-bindgen` (`+simd128`).
 
-- **Live Demo:** https://tarvanimelde.github.io/packjpg-wasm-demo/ *(once GitHub Pages is enabled)*
+- **Live Demo:** https://tarvanimelde.github.io/packjpg-wasm-demo/
 - **Zero Server Uploads:** Every `.jpg` and `.pjg` conversion runs locally inside a dedicated browser Web Worker (`worker.mjs`).
 
 ## Features
@@ -41,8 +41,12 @@ const restored = pjg.decompress(packed); // 100% byte-for-byte identical to jpeg
 
 ## Rebuilding `packjpg.wasm` from Source
 
-`packjpg.wasm` and `packjpg.js` are compiled from [`TarVanimelde/packJPG`](https://github.com/TarVanimelde/packJPG) (`contrib/wasm/`) with Emscripten (`-O3 -flto -msimd128 -fwasm-exceptions -DPJG_MEMORY_ONLY -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sMALLOC=emmalloc`).
+`packjpg.wasm` and `packjpg.js` are built from the Corresponding Source in [`TarVanimelde/packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs):
+
+```bash
+bash scripts/build-wasm.sh
+```
 
 ## License
 
-LGPL-3.0-only — `packJPG` compression algorithm by Matthias Stirner / HTW Aalen University. See [`LICENSE`](./LICENSE).
+`LGPL-3.0-or-later` — `packJPG` compression algorithm by Matthias Stirner / HTW Aalen University. See [`LICENSE`](./LICENSE) and [`COPYING`](./COPYING), and the full Corresponding Source at [`TarVanimelde/packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs).

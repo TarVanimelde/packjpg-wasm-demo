@@ -9,11 +9,14 @@ export interface ConvertOptions {
 	errTol?: 1 | 2;
 }
 
-export interface EmscriptenModuleOptions {
+export interface PackJPGModuleOptions {
 	locateFile?: (path: string, scriptDirectory: string) => string;
 	wasmBinary?: Uint8Array | ArrayBuffer;
 	[key: string]: unknown;
 }
+
+/** @deprecated Use `PackJPGModuleOptions`. */
+export type EmscriptenModuleOptions = PackJPGModuleOptions;
 
 export interface PackJPGInstance {
 	/** Returns the library version string (e.g. `"packJPG v2.5n"`). */
@@ -26,9 +29,9 @@ export interface PackJPGInstance {
 	compress(jpegInput: BinaryInput, options?: ConvertOptions): Uint8Array;
 	/** Decompresses a `.pjg` buffer (`'JS'`) back into the bit-identical `.jpg` `Uint8Array`. */
 	decompress(pjgInput: BinaryInput, options?: ConvertOptions): Uint8Array;
-	/** Underlying Emscripten module instance. */
+	/** Underlying wasm-bindgen exports object. */
 	readonly _module: unknown;
 }
 
-export declare function initPackJPG(moduleOptions?: EmscriptenModuleOptions): Promise<PackJPGInstance>;
+export declare function initPackJPG(moduleOptions?: PackJPGModuleOptions): Promise<PackJPGInstance>;
 export default initPackJPG;
