@@ -2,7 +2,7 @@
   "name": "packjpg-wasm-demo",
   "version": "1.0.0",
   "description": "Interactive browser demo for bit-identical lossless JPEG ⇄ PJG recompression powered by packJPG WebAssembly",
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "type": "module",
   "main": "./packjpg-sdk.mjs",
   "types": "./packjpg-sdk.d.ts",
