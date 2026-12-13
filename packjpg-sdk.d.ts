@@ -15,9 +15,6 @@ export interface PackJPGModuleOptions {
 	[key: string]: unknown;
 }
 
-/** @deprecated Use `PackJPGModuleOptions`. */
-export type EmscriptenModuleOptions = PackJPGModuleOptions;
-
 export interface PackJPGInstance {
 	/** Returns the library version string (e.g. `"packJPG v2.5n"`). */
 	version(): string;
