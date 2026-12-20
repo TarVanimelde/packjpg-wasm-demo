@@ -1,6 +1,6 @@
 # packJPG WebAssembly Demo
 
-Interactive, client-side browser demo for **100% bit-identical lossless JPEG ⇄ PJG recompression**, powered by [`packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs) (pure-Rust port of [`packJPG`](https://github.com/TarVanimelde/packJPG) v2.5n) compiled to WebAssembly via `wasm-bindgen` (`+simd128`).
+Interactive, client-side browser demo for **100% bit-identical lossless JPEG ⇄ PJG recompression**, powered by [`packJPG-rs`](https://github.com/TarVanimelde/packJPG-rs) (pure-Rust port of [`packJPG`](https://github.com/TarVanimelde/packJPG) v2.5o) compiled to WebAssembly via `wasm-bindgen` (`+simd128`).
 
 - **Live Demo:** https://tarvanimelde.github.io/packjpg-wasm-demo/
 - **Zero Server Uploads:** Every `.jpg` and `.pjg` conversion runs locally inside a dedicated browser Web Worker (`worker.mjs`).
