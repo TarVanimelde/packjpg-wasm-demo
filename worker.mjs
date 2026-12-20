@@ -1,6 +1,7 @@
 import { initPackJPG } from './packjpg-sdk.mjs';
 
 let enginePromise = null;
+let announcedReady = false;
 
 function getEngine() {
 	if (!enginePromise) {
@@ -36,10 +37,12 @@ async function sha256Hex(bytes) {
 
 getEngine()
 	.then((pjg) => {
+		announcedReady = true;
 		self.postMessage({ type: 'ready', version: pjg.version() });
 	})
 	.catch((err) => {
 		enginePromise = null;
+		announcedReady = false;
 		self.postMessage({
 			type: 'init-error',
 			error: err instanceof Error ? err.message : String(err),
@@ -54,6 +57,10 @@ self.addEventListener('message', async (ev) => {
 
 	try {
 		const pjg = await getEngine();
+		if (!announcedReady) {
+			announcedReady = true;
+			self.postMessage({ type: 'ready', version: pjg.version() });
+		}
 		const input = new Uint8Array(buffer);
 		const inFormat = pjg.probeFormat(input);
 		if (inFormat === 'unknown') {
@@ -82,19 +89,22 @@ self.addEventListener('message', async (ev) => {
 				const repacked = pjg.convert(roundtrip, { discardMeta: false, errTol });
 				verified = bytesEqual(output, repacked);
 				verifyNote = verified ? 'Lossless (-d)' : 'Mismatch';
+			} else if (!discardMeta) {
+				verified = bytesEqual(input, roundtrip);
+				verifyNote = verified ? 'Bit-exact PJG' : 'PJG differs';
 			} else {
 				const redecoded = pjg.convert(roundtrip, { discardMeta: false, errTol });
 				verified = bytesEqual(output, redecoded);
-				verifyNote = verified ? 'Bit-exact scan' : 'Mismatch';
+				verifyNote = verified ? 'Lossless (-d)' : 'Mismatch';
 			}
 			verifyMs = performance.now() - v0;
 		}
 
 		const [inSha256, outSha256] = await Promise.all([sha256Hex(input), sha256Hex(output)]);
-		const outBuffer = output.buffer.slice(
-			output.byteOffset,
-			output.byteOffset + output.byteLength
-		);
+		const outBuffer =
+			output.byteOffset === 0 && output.byteLength === output.buffer.byteLength
+				? output.buffer
+				: output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength);
 
 		self.postMessage(
 			{
@@ -115,13 +125,17 @@ self.addEventListener('message', async (ev) => {
 			[outBuffer]
 		);
 	} catch (err) {
-		if (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) {
+		const fatalTrap =
+			typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError;
+		if (fatalTrap) {
 			enginePromise = null;
+			announcedReady = false;
 		}
 		self.postMessage({
 			type: 'result',
 			id,
 			ok: false,
+			fatalTrap,
 			error: err instanceof Error ? err.message : String(err),
 		});
 	}

@@ -65,7 +65,7 @@ function makeSyntheticJpeg(widthPx, heightPx, withAppMetadata = false) {
 async function main() {
 	const pjg = await initPackJPG();
 	assert.match(pjg.version(), /^packJPG v2\.5[a-z]$/);
-	console.log(`[1/4] Loaded ${pjg.version()}`);
+	console.log(`[1/6] Loaded ${pjg.version()}`);
 
 	// 1. Round-trip bit-exactness + discardMeta (-d)
 	const jpg = makeSyntheticJpeg(128, 96, true);
@@ -79,7 +79,7 @@ async function main() {
 	const strippedJpg = pjg.decompress(strippedPjg);
 	assert.ok(!Buffer.from(strippedJpg).toString('latin1').includes('JFIF'));
 	assert.equal(Buffer.compare(strippedPjg, pjg.compress(strippedJpg)), 0);
-	console.log('[2/4] Bit-exact round-trip & discardMeta (-d) verified');
+	console.log('[2/6] Bit-exact round-trip & discardMeta (-d) verified');
 
 	// 2. Error recovery + errTol=1/2 + >16 MiB linear memory growth
 	assert.throws(() => pjg.convert(new Uint8Array([0x4a, 0x53, 0x19, 0x00, 0xff])), Error);
@@ -94,9 +94,9 @@ async function main() {
 	const bigJpg = makeSyntheticJpeg(4096, 2560, false);
 	const bigRt = pjg.decompress(pjg.compress(bigJpg));
 	assert.equal(Buffer.compare(bigJpg, bigRt), 0);
-	console.log('[3/4] Error recovery, errTol=1/2, and >16 MiB heap growth verified');
+	console.log('[3/6] Error recovery, errTol=1/2, and >16 MiB heap growth verified');
 
-	// 3. Static site assets, ES module syntax, and DOM ID bindings
+	// 3. Static site assets, ES module syntax, CSP/ARIA hygiene, and DOM ID bindings
 	for (const rel of ['index.html', 'styles.css', 'app.mjs', 'worker.mjs', 'packjpg.js', 'packjpg.wasm']) {
 		const p = path.join(__dirname, rel);
 		assert.ok(fs.existsSync(p) && fs.statSync(p).size > 0, `Missing ${rel}`);
@@ -105,13 +105,121 @@ async function main() {
 		execFileSync(process.execPath, ['--check', path.join(__dirname, js)]);
 	}
 	const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+	assert.ok(html.includes('http-equiv="Content-Security-Policy"'), 'Missing CSP meta tag');
+	assert.ok(!html.includes('fonts.googleapis.com'), 'Unexpected external Google Fonts request');
+	assert.ok(!/id="drop-zone"[^>]*role="button"/.test(html), '#drop-zone must not wrap buttons in role="button"');
 	const appJs = fs.readFileSync(path.join(__dirname, 'app.mjs'), 'utf8');
-	const ids = [...appJs.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+	assert.ok(!appJs.includes('alertBanner.innerHTML'), 'showBanner must not use innerHTML');
+	assert.ok(!appJs.includes('metrics.innerHTML'), 'metrics must not use innerHTML');
+	const ids = [...appJs.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);
 	assert.ok(ids.length >= 18);
 	for (const id of ids) {
 		assert.ok(html.includes(`id="${id}"`), `Missing id="${id}" in index.html`);
 	}
-	console.log(`[4/4] Website assets, Worker syntax, and ${ids.length} DOM bindings verified`);
+	console.log(`[4/6] Website assets, CSP/ARIA, Worker syntax, and ${ids.length} DOM bindings verified`);
+
+	// 4. SDK boundary hardening checks
+	const memBuf = pjg._module.memory.buffer;
+	const aliased = Buffer.from(memBuf, 0, memBuf.byteLength);
+	assert.throws(() => pjg.compress(aliased), (err) => !(err instanceof WebAssembly.RuntimeError));
+	class NoCopy extends Uint8Array {
+		slice() {
+			return this;
+		}
+	}
+	assert.throws(() => pjg.compress(new NoCopy(memBuf)), (err) => !(err instanceof WebAssembly.RuntimeError));
+	const rab = new ArrayBuffer(16, { maxByteLength: 32 });
+	const rabBuf = Buffer.from(rab, 4, 8);
+	rab.resize(2);
+	assert.throws(() => pjg.probeFormat(rabBuf), TypeError);
+	assert.throws(() => pjg.compress(rabBuf), TypeError);
+	const fakeAb = { [Symbol.toStringTag]: 'ArrayBuffer', length: jpg.length, ...jpg };
+	assert.throws(() => pjg.probeFormat(fakeAb), TypeError);
+	assert.throws(() => pjg.compress(jpg, { discardMeta: 'yes' }), TypeError);
+	console.log('[5/6] SDK boundary hardening (Buffer/subclass/RAB/spoof/options) verified');
+
+	// 5. End-to-end worker.mjs protocol checks
+	const messages = [];
+	const listeners = new Map();
+	const prevSelf = globalThis.self;
+	let waitNext = null;
+	globalThis.self = {
+		postMessage(msg) {
+			messages.push(msg);
+			if (waitNext && waitNext.pred(msg)) {
+				const done = waitNext.resolve;
+				waitNext = null;
+				done(msg);
+			}
+		},
+		addEventListener(type, fn) {
+			listeners.set(type, fn);
+		},
+	};
+	const awaitMsg = (pred) => {
+		const hit = messages.find(pred);
+		if (hit) return Promise.resolve(hit);
+		return new Promise((resolve) => {
+			waitNext = { pred, resolve };
+		});
+	};
+	const sendJob = async (id, u8, options) => {
+		const copy = u8.slice().buffer;
+		const p = awaitMsg((m) => m.type === 'result' && m.id === id);
+		await listeners.get('message')({ data: { id, buffer: copy, options } });
+		return p;
+	};
+	try {
+		await import('./worker.mjs?test=1');
+		const ready = await awaitMsg((m) => m.type === 'ready');
+		assert.match(ready.version, /^packJPG v2\.5[a-z]$/);
+
+		const r1 = await sendJob(1, jpg, { discardMeta: false, errTol: 1, verify: true });
+		assert.equal(r1.ok, true);
+		assert.equal(r1.verified, true);
+		assert.equal(r1.verifyNote, 'Bit-exact JPG');
+		const pjgOut = new Uint8Array(r1.outBuffer);
+
+		const r2 = await sendJob(2, jpg, { discardMeta: true, errTol: 1, verify: true });
+		assert.equal(r2.ok, true);
+		assert.equal(r2.verified, true);
+		assert.equal(r2.verifyNote, 'Lossless (-d)');
+
+		const r3 = await sendJob(3, pjgOut, { discardMeta: false, errTol: 1, verify: true });
+		assert.equal(r3.ok, true);
+		assert.equal(r3.verified, true);
+		assert.equal(r3.verifyNote, 'Bit-exact PJG');
+
+		const badTrailPjg = new Uint8Array(pjgOut.length + 1);
+		badTrailPjg.set(pjgOut, 0);
+		badTrailPjg[pjgOut.length] = 0xaa;
+		const r4 = await sendJob(4, badTrailPjg, { discardMeta: false, errTol: 1, verify: true });
+		assert.equal(r4.ok, true);
+		assert.equal(r4.verified, false);
+		assert.equal(r4.verifyNote, 'PJG differs');
+
+		const r5 = await sendJob(5, warnJpg, { discardMeta: false, errTol: 2, verify: true });
+		assert.equal(r5.ok, true);
+		assert.equal(r5.verified, false);
+		assert.equal(r5.verifyNote, 'Mismatch');
+
+		const r6 = await sendJob(6, Uint8Array.of(1, 2, 3, 4), { discardMeta: false, errTol: 1, verify: true });
+		assert.equal(r6.ok, false);
+		assert.equal(r6.fatalTrap, false);
+
+		// Simulate fatal WebAssembly.RuntimeError on options.discardMeta getter
+		const trapOpts = {
+			get discardMeta() {
+				throw new WebAssembly.RuntimeError('simulated trap');
+			},
+		};
+		const r7 = await sendJob(7, jpg, trapOpts);
+		assert.equal(r7.ok, false);
+		assert.equal(r7.fatalTrap, true);
+	} finally {
+		globalThis.self = prevSelf;
+	}
+	console.log('[6/6] worker.mjs protocol (ready, verify modes, trailing PJG, warning mismatch, fatalTrap) verified');
 }
 
 main().catch((err) => {

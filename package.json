@@ -8,7 +8,7 @@
   "types": "./packjpg-sdk.d.ts",
   "scripts": {
     "start": "npm run serve",
-    "serve": "python3 -c \"import http.server, mimetypes; mimetypes.add_type('text/javascript', '.mjs'); mimetypes.add_type('application/wasm', '.wasm'); http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=8000)\"",
+    "serve": "python3 -c \"import http.server, mimetypes; mimetypes.add_type('text/javascript', '.mjs'); mimetypes.add_type('application/wasm', '.wasm'); http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler, port=8000, bind='127.0.0.1')\"",
     "test": "node test.mjs"
   },
   "engines": {

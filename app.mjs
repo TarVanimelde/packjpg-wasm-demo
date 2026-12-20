@@ -22,9 +22,14 @@ const dialogHashes = document.getElementById('dialog-hashes');
 const dialogCloseBtn = document.getElementById('dialog-close-btn');
 
 let nextJobId = 1;
+let queueEpoch = 0;
+let inFlightCount = 0;
+let failedCount = 0;
+let openInspectorMeta = null;
 const pendingJobs = new Map();
 const completedItems = [];
 const activeObjectUrls = [];
+let downloadTimers = [];
 let worker = null;
 
 function formatBytes(n) {
@@ -38,24 +43,67 @@ function swapExtension(name, targetExt) {
 	return `${base || 'image'}.${targetExt}`;
 }
 
-function showBanner(htmlMsg) {
-	alertBanner.innerHTML = htmlMsg;
+function showBanner(parts) {
+	const items = Array.isArray(parts) ? parts : [String(parts)];
+	const nodes = items.map((part) => {
+		if (part && typeof part === 'object' && 'code' in part) {
+			const code = document.createElement('code');
+			code.textContent = String(part.code);
+			return code;
+		}
+		return document.createTextNode(String(part));
+	});
+	alertBanner.replaceChildren(...nodes);
 	alertBanner.hidden = false;
 }
 
+function readThemePref() {
+	try {
+		return window.localStorage.getItem('packjpg-demo-theme');
+	} catch {
+		return null;
+	}
+}
+
+function writeThemePref(value) {
+	try {
+		window.localStorage.setItem('packjpg-demo-theme', value);
+	} catch {
+		// Ignore blocked storage (e.g. private mode / sandboxed iframe).
+	}
+}
+
 function initThemeToggle() {
-	const saved = localStorage.getItem('packjpg-demo-theme');
+	const saved = readThemePref();
 	if (saved === 'light' || saved === 'dark') {
 		document.documentElement.setAttribute('data-theme', saved);
 	}
 	themeToggleBtn.addEventListener('click', () => {
 		const current = document.documentElement.getAttribute('data-theme');
-		const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+		const prefersDark =
+			typeof window.matchMedia === 'function' &&
+			window.matchMedia('(prefers-color-scheme: dark)').matches;
 		const isDark = current ? current === 'dark' : prefersDark;
 		const next = isDark ? 'light' : 'dark';
 		document.documentElement.setAttribute('data-theme', next);
-		localStorage.setItem('packjpg-demo-theme', next);
+		writeThemePref(next);
 	});
+}
+
+function renderInspectorHashes(meta) {
+	const lines = [
+		`Format      : ${meta.inFormat.toUpperCase()} → ${meta.outFormat.toUpperCase()}${meta.dims ? ` (${meta.dims})` : ''}`,
+		`Size        : ${formatBytes(meta.inBytes)} (${meta.inBytes.toLocaleString()} B) → ${formatBytes(meta.outBytes)} (${meta.outBytes.toLocaleString()} B)`,
+		`Elapsed     : ${meta.elapsedMs.toFixed(2)} ms${meta.verifyMs ? ` (+ ${meta.verifyMs.toFixed(2)} ms round-trip verify)` : ''}`,
+		`Input SHA256: ${meta.inSha256 || 'n/a'}`,
+		`Out SHA256  : ${meta.outSha256 || 'n/a'}`,
+	];
+	const nodes = lines.map((text) => {
+		const div = document.createElement('div');
+		div.textContent = text;
+		return div;
+	});
+	dialogHashes.replaceChildren(...nodes);
 }
 
 function initDialog() {
@@ -65,37 +113,57 @@ function initDialog() {
 			previewDialog.close();
 		}
 	});
+	previewDialog.addEventListener('close', () => {
+		openInspectorMeta = null;
+		dialogImg.removeAttribute('src');
+		dialogImg.alt = '';
+	});
 }
 
 function openInspector(meta) {
+	openInspectorMeta = meta;
 	dialogTitle.textContent = `${meta.filename} → ${meta.outName}`;
 	dialogImg.src = meta.previewUrl;
 	dialogImg.alt = meta.filename;
-	dialogHashes.innerHTML = '';
-
-	const lines = [
-		`Format      : ${meta.inFormat.toUpperCase()} → ${meta.outFormat.toUpperCase()}${meta.dims ? ` (${meta.dims})` : ''}`,
-		`Size        : ${formatBytes(meta.inBytes)} (${meta.inBytes.toLocaleString()} B) → ${formatBytes(meta.outBytes)} (${meta.outBytes.toLocaleString()} B)`,
-		`Elapsed     : ${meta.elapsedMs.toFixed(2)} ms${meta.verifyMs ? ` (+ ${meta.verifyMs.toFixed(2)} ms round-trip verify)` : ''}`,
-		`Input SHA256: ${meta.inSha256 || 'n/a'}`,
-		`Out SHA256  : ${meta.outSha256 || 'n/a'}`,
-	];
-	for (const text of lines) {
-		const div = document.createElement('div');
-		div.textContent = text;
-		dialogHashes.appendChild(div);
-	}
+	renderInspectorHashes(meta);
 	previewDialog.showModal();
+}
+
+function rejectAllPending(message) {
+	for (const [id, job] of pendingJobs.entries()) {
+		pendingJobs.delete(id);
+		job.reject(new Error(message));
+	}
+}
+
+function terminateWorker() {
+	if (worker) {
+		worker.terminate();
+		worker = null;
+	}
+}
+
+function restartWorker(reason) {
+	terminateWorker();
+	rejectAllPending(reason);
+	bootWorker();
 }
 
 function bootWorker() {
 	if (window.location.protocol === 'file:') {
 		statusBadge.textContent = 'HTTP required';
 		statusBadge.dataset.ready = 'error';
-		showBanner(
-			'Browsers block ES module Workers and <code>.wasm</code> fetches over <code>file://</code>. ' +
-				'Serve this folder over HTTP, e.g. <code>npm run serve</code> or <code>python3 -m http.server 8000</code>.'
-		);
+		showBanner([
+			'Browsers block ES module Workers and ',
+			{ code: '.wasm' },
+			' fetches over ',
+			{ code: 'file://' },
+			'. Serve this folder over HTTP, e.g. ',
+			{ code: 'npm run serve' },
+			' or ',
+			{ code: 'python3 -m http.server 8000' },
+			'.',
+		]);
 		return;
 	}
 
@@ -104,7 +172,8 @@ function bootWorker() {
 	} catch (err) {
 		statusBadge.textContent = 'Worker unavailable';
 		statusBadge.dataset.ready = 'error';
-		showBanner(`Failed to start WebAssembly Worker: ${err.message}`);
+		const msg = err instanceof Error ? err.message : String(err);
+		showBanner([`Failed to start WebAssembly Worker: ${msg}`]);
 		return;
 	}
 
@@ -119,11 +188,23 @@ function bootWorker() {
 		if (msg.type === 'init-error') {
 			statusBadge.textContent = 'Wasm init error';
 			statusBadge.dataset.ready = 'error';
-			showBanner(`Failed to initialize <code>packjpg.wasm</code>: ${msg.error}`);
+			showBanner([
+				'Failed to initialize ',
+				{ code: 'packjpg.wasm' },
+				`: ${msg.error || 'Unknown error'}`,
+			]);
 			return;
 		}
 		if (msg.type === 'result') {
 			const job = pendingJobs.get(msg.id);
+			if (msg.fatalTrap) {
+				if (job) {
+					pendingJobs.delete(msg.id);
+					job.reject(new Error(msg.error || 'WebAssembly trap'));
+				}
+				restartWorker('WebAssembly trapped; worker restarted');
+				return;
+			}
 			if (!job) return;
 			pendingJobs.delete(msg.id);
 			if (msg.ok) {
@@ -135,14 +216,18 @@ function bootWorker() {
 	});
 
 	worker.addEventListener('error', (ev) => {
+		terminateWorker();
 		statusBadge.textContent = 'Wasm load failed';
 		statusBadge.dataset.ready = 'error';
-		showBanner('Unable to load <code>worker.mjs</code> or <code>packjpg.wasm</code>.');
+		showBanner([
+			'Unable to load ',
+			{ code: 'worker.mjs' },
+			' or ',
+			{ code: 'packjpg.wasm' },
+			'.',
+		]);
 		const msg = ev?.message || 'WebAssembly Worker error';
-		for (const [id, job] of pendingJobs.entries()) {
-			pendingJobs.delete(id);
-			job.reject(new Error(msg));
-		}
+		rejectAllPending(msg);
 	});
 }
 
@@ -154,26 +239,63 @@ function runWorkerJob(bytes, options) {
 	const copy = bytes.slice().buffer;
 	return new Promise((resolve, reject) => {
 		pendingJobs.set(id, { resolve, reject });
-		worker.postMessage({ id, buffer: copy, options }, [copy]);
+		try {
+			worker.postMessage({ id, buffer: copy, options }, [copy]);
+		} catch (err) {
+			pendingJobs.delete(id);
+			reject(err instanceof Error ? err : new Error(String(err)));
+		}
 	});
 }
 
 function updateBatchSummary() {
 	if (completedItems.length === 0) {
-		batchTotals.textContent = 'Processing…';
+		if (inFlightCount > 0) {
+			batchTotals.textContent = 'Processing…';
+		} else if (failedCount > 0) {
+			batchTotals.textContent = `${failedCount} failed`;
+		} else {
+			batchTotals.textContent = '';
+		}
 		downloadAllBtn.disabled = true;
 		return;
 	}
-	let totalIn = 0;
-	let totalOut = 0;
+
+	let cCount = 0;
+	let cIn = 0;
+	let cOut = 0;
+	let dCount = 0;
+	let dOut = 0;
 	let totalMs = 0;
+
 	for (const it of completedItems) {
-		totalIn += it.inBytes;
-		totalOut += it.outBytes;
 		totalMs += it.elapsedMs;
+		if (it.inFormat === 'jpg') {
+			cCount++;
+			cIn += it.inBytes;
+			cOut += it.outBytes;
+		} else {
+			dCount++;
+			dOut += it.outBytes;
+		}
 	}
-	const ratio = totalIn > 0 ? ((totalOut / totalIn) * 100).toFixed(1) : '0.0';
-	batchTotals.textContent = `${completedItems.length} file${completedItems.length === 1 ? '' : 's'} · ${formatBytes(totalIn)} → ${formatBytes(totalOut)} (${ratio}%) · ${totalMs.toFixed(1)} ms`;
+
+	const parts = [`${completedItems.length} file${completedItems.length === 1 ? '' : 's'}`];
+	if (cCount > 0) {
+		const ratio = cIn > 0 ? ((cOut / cIn) * 100).toFixed(1) : '0.0';
+		const prefix = dCount > 0 ? 'JPG→PJG ' : '';
+		parts.push(`${prefix}${formatBytes(cIn)} → ${formatBytes(cOut)} (${ratio}%)`);
+	}
+	if (dCount > 0) {
+		const prefix = cCount > 0 ? 'PJG→JPG ' : '';
+		parts.push(`${prefix}${dCount} restored (${formatBytes(dOut)})`);
+	}
+	parts.push(`${totalMs.toFixed(1)} ms`);
+	if (failedCount > 0) {
+		parts.push(`${failedCount} failed`);
+	}
+
+	batchTotals.textContent = parts.join(' · ');
 	downloadAllBtn.disabled = completedItems.length < 2;
 }
 
@@ -186,24 +308,55 @@ function triggerDownload(url, filename) {
 	a.remove();
 }
 
-async function processBuffer(filename, inputBytes) {
-	resultsSection.hidden = false;
-
+function createResultRow(filename, sizeBytes) {
 	const row = document.createElement('article');
 	row.className = 'result-item';
 	row.innerHTML = `
-		<button type="button" class="thumb-btn" disabled aria-label="Inspect preview"><span>…</span></button>
+		<button type="button" class="thumb-btn" disabled><span>…</span></button>
 		<div class="item-meta">
 			<div class="item-title-row">
 				<span class="item-filename"></span>
 				<span class="dir-tag">Working…</span>
 			</div>
-			<div class="item-metrics"><span>${formatBytes(inputBytes.byteLength)}</span></div>
+			<div class="item-metrics"></div>
 		</div>
 		<div class="item-actions"></div>
 	`;
 	row.querySelector('.item-filename').textContent = filename;
+	row.querySelector('.thumb-btn').setAttribute('aria-label', `Inspect preview for ${filename}`);
+	if (typeof sizeBytes === 'number') {
+		const span = document.createElement('span');
+		span.textContent = formatBytes(sizeBytes);
+		row.querySelector('.item-metrics').appendChild(span);
+	}
 	resultsList.prepend(row);
+	return row;
+}
+
+function markRowError(row, err) {
+	row.querySelector('.thumb-btn').textContent = 'ERR';
+	const dirTag = row.querySelector('.dir-tag');
+	dirTag.textContent = 'Failed';
+	dirTag.dataset.state = 'err';
+	const errEl = document.createElement('div');
+	errEl.className = 'item-error';
+	errEl.textContent = err instanceof Error ? err.message : String(err);
+	row.querySelector('.item-meta').appendChild(errEl);
+}
+
+function appendErrorRow(filename, err) {
+	resultsSection.hidden = false;
+	const row = createResultRow(filename, null);
+	markRowError(row, err);
+	failedCount++;
+	updateBatchSummary();
+}
+
+async function processBuffer(filename, inputBytes) {
+	resultsSection.hidden = false;
+	const myEpoch = queueEpoch;
+	const row = createResultRow(filename, inputBytes.byteLength);
+	inFlightCount++;
 	updateBatchSummary();
 
 	const options = {
@@ -214,6 +367,11 @@ async function processBuffer(filename, inputBytes) {
 
 	try {
 		const res = await runWorkerJob(inputBytes, options);
+		if (myEpoch !== queueEpoch) {
+			return;
+		}
+		inFlightCount = Math.max(0, inFlightCount - 1);
+
 		const outBytes = new Uint8Array(res.outBuffer);
 		const outName = swapExtension(filename, res.outFormat);
 		const outMime = res.outFormat === 'jpg' ? 'image/jpeg' : 'application/octet-stream';
@@ -221,8 +379,11 @@ async function processBuffer(filename, inputBytes) {
 		const outUrl = URL.createObjectURL(outBlob);
 		activeObjectUrls.push(outUrl);
 
-		const jpgPreviewBytes = res.inFormat === 'jpg' ? inputBytes : outBytes;
-		const previewUrl = URL.createObjectURL(new Blob([jpgPreviewBytes], { type: 'image/jpeg' }));
+		const jpgPreviewBlob =
+			res.inFormat === 'jpg'
+				? new Blob([inputBytes], { type: 'image/jpeg' })
+				: outBlob;
+		const previewUrl = URL.createObjectURL(jpgPreviewBlob);
 		activeObjectUrls.push(previewUrl);
 
 		const inspectMeta = {
@@ -241,13 +402,16 @@ async function processBuffer(filename, inputBytes) {
 		};
 
 		const thumbBtn = row.querySelector('.thumb-btn');
-		thumbBtn.innerHTML = '';
+		thumbBtn.replaceChildren();
 		const img = document.createElement('img');
 		img.src = previewUrl;
 		img.alt = filename;
 		img.addEventListener('load', () => {
 			if (img.naturalWidth && img.naturalHeight) {
 				inspectMeta.dims = `${img.naturalWidth}×${img.naturalHeight}`;
+				if (openInspectorMeta === inspectMeta && previewDialog.open) {
+					renderInspectorHashes(inspectMeta);
+				}
 			}
 		});
 		thumbBtn.appendChild(img);
@@ -262,7 +426,7 @@ async function processBuffer(filename, inputBytes) {
 			const vTag = document.createElement('span');
 			vTag.className = 'verify-tag';
 			vTag.dataset.state = res.verified ? 'ok' : 'err';
-			vTag.textContent = `✓ ${res.verifyNote}`;
+			vTag.textContent = `${res.verified ? '✓' : '✗'} ${res.verifyNote}`;
 			row.querySelector('.item-title-row').appendChild(vTag);
 		}
 
@@ -276,12 +440,29 @@ async function processBuffer(filename, inputBytes) {
 		const shortSha = res.outSha256 ? res.outSha256.slice(0, 12) : '';
 
 		const metrics = row.querySelector('.item-metrics');
-		metrics.innerHTML = `
-			<span>${formatBytes(res.inBytes)} → <strong>${formatBytes(outBytes.byteLength)}</strong></span>
-			<span class="metric-delta">${deltaStr}</span>
-			<span>${res.elapsedMs.toFixed(1)} ms (${mbps} MiB/s)</span>
-			${shortSha ? `<span>sha256:${shortSha}…</span>` : ''}
-		`;
+		const sizeSpan = document.createElement('span');
+		sizeSpan.append(`${formatBytes(res.inBytes)} → `);
+		const strongOut = document.createElement('strong');
+		strongOut.textContent = formatBytes(outBytes.byteLength);
+		sizeSpan.appendChild(strongOut);
+
+		const deltaSpan = document.createElement('span');
+		deltaSpan.className = 'metric-delta';
+		if (res.inFormat === 'jpg' && deltaPct > 0) {
+			deltaSpan.dataset.state = 'grow';
+		}
+		deltaSpan.textContent = deltaStr;
+
+		const timeSpan = document.createElement('span');
+		timeSpan.textContent = `${res.elapsedMs.toFixed(1)} ms (${mbps} MiB/s)`;
+
+		const metricNodes = [sizeSpan, deltaSpan, timeSpan];
+		if (shortSha) {
+			const shaSpan = document.createElement('span');
+			shaSpan.textContent = `sha256:${shortSha}…`;
+			metricNodes.push(shaSpan);
+		}
+		metrics.replaceChildren(...metricNodes);
 
 		if (res.inFormat === 'jpg') {
 			const bar = document.createElement('div');
@@ -300,7 +481,10 @@ async function processBuffer(filename, inputBytes) {
 		flipBtn.textContent = res.outFormat === 'pjg' ? 'Unpack .pjg' : 'Repack .jpg';
 		flipBtn.title = 'Feed this output back through packJPG in the reverse direction';
 		flipBtn.addEventListener('click', () => {
-			processBuffer(outName, outBytes);
+			outBlob
+				.arrayBuffer()
+				.then((buf) => processBuffer(outName, new Uint8Array(buf)))
+				.catch((err) => appendErrorRow(outName, err));
 		});
 
 		const dlBtn = document.createElement('button');
@@ -312,6 +496,7 @@ async function processBuffer(filename, inputBytes) {
 		actions.append(flipBtn, dlBtn);
 
 		completedItems.push({
+			inFormat: res.inFormat,
 			outName,
 			outUrl,
 			inBytes: res.inBytes,
@@ -320,20 +505,36 @@ async function processBuffer(filename, inputBytes) {
 		});
 		updateBatchSummary();
 	} catch (err) {
-		row.querySelector('.thumb-btn').textContent = 'ERR';
-		row.querySelector('.dir-tag').textContent = 'Failed';
-		const errEl = document.createElement('div');
-		errEl.className = 'item-error';
-		errEl.textContent = err.message;
-		row.querySelector('.item-meta').appendChild(errEl);
+		if (myEpoch !== queueEpoch) {
+			return;
+		}
+		inFlightCount = Math.max(0, inFlightCount - 1);
+		failedCount++;
+		markRowError(row, err);
 		updateBatchSummary();
 	}
 }
 
 async function handleFiles(fileList) {
 	const files = Array.from(fileList || []);
+	const myEpoch = queueEpoch;
 	for (const file of files) {
-		const buf = await file.arrayBuffer();
+		if (myEpoch !== queueEpoch) {
+			return;
+		}
+		let buf;
+		try {
+			buf = await file.arrayBuffer();
+		} catch (err) {
+			if (myEpoch !== queueEpoch) {
+				return;
+			}
+			appendErrorRow(file?.name || 'file', err);
+			continue;
+		}
+		if (myEpoch !== queueEpoch) {
+			return;
+		}
 		await processBuffer(file.name, new Uint8Array(buf));
 	}
 }
@@ -377,6 +578,9 @@ async function buildSamplePreset(kind) {
 	canvas.width = w;
 	canvas.height = h;
 	const ctx = canvas.getContext('2d');
+	if (!ctx) {
+		throw new Error('Canvas 2D context is unavailable');
+	}
 
 	if (kind === 'alpine') {
 		const sky = ctx.createLinearGradient(0, 0, 0, h * 0.68);
@@ -539,23 +743,26 @@ for (const [btn, kind] of [
 		try {
 			const sample = await buildSamplePreset(kind);
 			await processBuffer(sample.name, sample.bytes);
+		} catch (err) {
+			appendErrorRow(`${kind}.jpg`, err);
 		} finally {
 			btn.disabled = false;
 		}
 	});
 }
 
-dropZone.addEventListener('click', () => fileInput.click());
-dropZone.addEventListener('keydown', (ev) => {
-	if (ev.key === 'Enter' || ev.key === ' ') {
-		ev.preventDefault();
-		fileInput.click();
+dropZone.addEventListener('click', (ev) => {
+	if (ev.target instanceof Element && ev.target.closest('button')) {
+		return;
 	}
+	fileInput.click();
 });
 
-fileInput.addEventListener('change', async () => {
+fileInput.addEventListener('change', () => {
 	if (fileInput.files?.length) {
-		await handleFiles(fileInput.files);
+		handleFiles(fileInput.files).catch((err) => {
+			showBanner([`Failed to read selected files: ${err instanceof Error ? err.message : String(err)}`]);
+		});
 		fileInput.value = '';
 	}
 });
@@ -579,33 +786,62 @@ dropZone.addEventListener('dragleave', (ev) => {
 		dropZone.classList.remove('is-dragover');
 	}
 });
-dropZone.addEventListener('drop', async (ev) => {
+dropZone.addEventListener('drop', (ev) => {
 	ev.preventDefault();
 	dragDepth = 0;
 	dropZone.classList.remove('is-dragover');
 	if (ev.dataTransfer?.files?.length) {
-		await handleFiles(ev.dataTransfer.files);
+		handleFiles(ev.dataTransfer.files).catch((err) => {
+			showBanner([`Failed to read dropped files: ${err instanceof Error ? err.message : String(err)}`]);
+		});
 	}
 });
 
-window.addEventListener('paste', async (ev) => {
+window.addEventListener('paste', (ev) => {
 	const files = ev.clipboardData?.files;
 	if (files?.length) {
-		await handleFiles(files);
+		handleFiles(files).catch((err) => {
+			showBanner([`Failed to read pasted files: ${err instanceof Error ? err.message : String(err)}`]);
+		});
 	}
 });
 
 downloadAllBtn.addEventListener('click', () => {
-	for (const it of completedItems) {
-		triggerDownload(it.outUrl, it.outName);
+	for (const timer of downloadTimers.splice(0)) {
+		clearTimeout(timer);
 	}
+	const snapshot = completedItems.map((it) => ({ outUrl: it.outUrl, outName: it.outName }));
+	const myEpoch = queueEpoch;
+	snapshot.forEach((it, idx) => {
+		const timer = setTimeout(() => {
+			if (myEpoch === queueEpoch) {
+				triggerDownload(it.outUrl, it.outName);
+			}
+		}, idx * 120);
+		downloadTimers.push(timer);
+	});
 });
 
 clearQueueBtn.addEventListener('click', () => {
+	queueEpoch++;
+	inFlightCount = 0;
+	failedCount = 0;
+	for (const timer of downloadTimers.splice(0)) {
+		clearTimeout(timer);
+	}
+	if (previewDialog.open) {
+		previewDialog.close();
+	} else {
+		openInspectorMeta = null;
+		dialogImg.removeAttribute('src');
+		dialogImg.alt = '';
+	}
 	for (const u of activeObjectUrls.splice(0)) {
 		URL.revokeObjectURL(u);
 	}
 	completedItems.length = 0;
-	resultsList.innerHTML = '';
+	resultsList.replaceChildren();
+	batchTotals.textContent = '';
+	downloadAllBtn.disabled = true;
 	resultsSection.hidden = true;
 });
